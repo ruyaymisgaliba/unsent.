@@ -127,6 +127,16 @@ export default function Home() {
     if (error) setAuthMessage(error.message);
   }
 
+  async function signInWithGoogle() {
+    if (!supabase) return;
+    setAuthMessage("");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) setAuthMessage(error.message);
+  }
+
   async function updatePassword(e: React.FormEvent) {
     e.preventDefault();
     if (!supabase) return;
@@ -224,6 +234,7 @@ export default function Home() {
       <label>EMAIL ADDRESS<input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/></label>
       {authMode !== "forgot" && <label>PASSWORD<input type="password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} placeholder="at least 6 characters"/></label>}
       <button className="button-primary auth-submit" type="submit">{authMode === "signup" ? "create account" : authMode === "forgot" ? "send reset link" : "sign in"} <ArrowUpRight size={17}/></button>
+      {authMode !== "forgot" && <button className="google-button" type="button" onClick={signInWithGoogle}><span aria-hidden="true">G</span> continue with Google</button>}
       {authMessage && <p className="auth-message">{authMessage}</p>}
       {authMode === "signin" && <p className="switch-auth"><button type="button" onClick={() => { setAuthMode("forgot"); setAuthMessage(""); }}>forgot password?</button></p>}
       {authMode !== "forgot" && <p className="switch-auth">{authMode === "signup" ? "already have an account?" : "new around here?"} <button type="button" onClick={() => { setAuthMode(authMode === "signup" ? "signin" : "signup"); setAuthMessage(""); }}>{authMode === "signup" ? "sign in" : "create one"}</button></p>}
