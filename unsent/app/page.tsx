@@ -33,11 +33,13 @@ function excerpt(text: string) { return text.replace(/\s+/g, " ").slice(0, 112);
 
 export default function Home() {
   const [session, setSession] = useState<any>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signup");
+  const [authMode, setAuthMode] = useState<"signin" | "signup" | "forgot" | "reset">("signup");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [authMessage, setAuthMessage] = useState("");
   const [section, setSection] = useState("all");
   const [query, setQuery] = useState("");
@@ -58,9 +60,23 @@ export default function Home() {
     const saved = localStorage.getItem("unsent-theme");
     if (saved) setTheme(saved);
     if (!supabase) { setLoading(false); return; }
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
-    return () => listener.subscription.unsubscribe();
+    let active = true;
+    const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
+      if (!active) return;
+      setSession(next);
+      if (event === "PASSWORD_RECOVERY") setAuthMode("reset");
+    });
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (!error) setSession(data.session);
+      setAuthReady(true);
+    }).catch(() => {
+      if (active) setAuthReady(true);
+    });
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -86,11 +102,42 @@ export default function Home() {
     e.preventDefault();
     if (!supabase) return;
     setAuthMessage("");
-    const result = authMode === "signup"
-      ? await supabase.auth.signUp({ email, password })
-      : await supabase.auth.signInWithPassword({ email, password });
-    if (result.error) setAuthMessage(result.error.message);
-    else if (authMode === "signup") setAuthMessage("check your email to confirm your account.");
+    if (authMode === "forgot") {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
+      });
+      setAuthMessage(error ? error.message : "if an account exists for this email, a password reset link is on its way.");
+      return;
+    }
+
+    if (authMode === "signup") {
+      const { data, error } = await supabase.auth.signUp({ email, password });
+      if (error) {
+        setAuthMessage(error.message);
+      } else if (data.user && data.user.identities?.length === 0) {
+        setAuthMode("signin");
+        setAuthMessage("this email already has an account. sign in instead.");
+      } else if (!data.session) {
+        setAuthMessage("check your email to confirm your account.");
+      }
+      return;
+    }
+
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) setAuthMessage(error.message);
+  }
+
+  async function updatePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    setAuthMessage("");
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) setAuthMessage(error.message);
+    else {
+      setNewPassword("");
+      setAuthMessage("password updated.");
+      setAuthMode("signin");
+    }
   }
 
   function openNew() {
@@ -143,6 +190,25 @@ export default function Home() {
     </div>
   </main>;
 
+  if (!authReady) return <main className="auth-screen"><form className="auth-panel"><p className="muted">checking your session...</p></form></main>;
+
+  if (authMode === "reset") return <main className="auth-screen">
+    <div className="auth-noise"/>
+    <div className="auth-left">
+      <div className="wordmark">unsent<span>.</span></div>
+      <div className="auth-big">a fresh<br/><i>start.</i></div>
+      <div className="auth-bottom"><span>PRIVATE THOUGHTS. PUBLIC INTERNET. PRIVATE BY DESIGN.</span><span>EST. 2026</span></div>
+    </div>
+    <form className="auth-panel" onSubmit={updatePassword}>
+      <p className="eyebrow">ACCOUNT RECOVERY</p>
+      <h2>choose a new password.</h2>
+      <p className="muted">make it at least 6 characters long.</p>
+      <label>NEW PASSWORD<input type="password" minLength={6} required value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="at least 6 characters"/></label>
+      <button className="button-primary auth-submit" type="submit">update password <ArrowUpRight size={17}/></button>
+      {authMessage && <p className="auth-message">{authMessage}</p>}
+    </form>
+  </main>;
+
   if (!session) return <main className="auth-screen">
     <div className="auth-noise"/>
     <div className="auth-left">
@@ -153,13 +219,15 @@ export default function Home() {
     <form className="auth-panel" onSubmit={authenticate}>
       <div className="auth-sticker"><Asterisk size={22}/><span>NOT<br/>SENT</span></div>
       <p className="eyebrow">YOUR OWN LITTLE CORNER OF THE INTERNET</p>
-      <h2>{authMode === "signup" ? "make an account." : "welcome back."}</h2>
-      <p className="muted">no audience. no pressure. just you and the unsent.</p>
+      <h2>{authMode === "signup" ? "make an account." : authMode === "forgot" ? "reset your password." : "welcome back."}</h2>
+      <p className="muted">{authMode === "forgot" ? "we'll send a reset link if this email has an account." : "no audience. no pressure. just you and the unsent."}</p>
       <label>EMAIL ADDRESS<input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/></label>
-      <label>PASSWORD<input type="password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} placeholder="at least 6 characters"/></label>
-      <button className="button-primary auth-submit" type="submit">{authMode === "signup" ? "create account" : "sign in"} <ArrowUpRight size={17}/></button>
+      {authMode !== "forgot" && <label>PASSWORD<input type="password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} placeholder="at least 6 characters"/></label>}
+      <button className="button-primary auth-submit" type="submit">{authMode === "signup" ? "create account" : authMode === "forgot" ? "send reset link" : "sign in"} <ArrowUpRight size={17}/></button>
       {authMessage && <p className="auth-message">{authMessage}</p>}
-      <p className="switch-auth">{authMode === "signup" ? "already have an account?" : "new around here?"} <button type="button" onClick={() => setAuthMode(authMode === "signup" ? "signin" : "signup")}>{authMode === "signup" ? "sign in" : "create one"}</button></p>
+      {authMode === "signin" && <p className="switch-auth"><button type="button" onClick={() => { setAuthMode("forgot"); setAuthMessage(""); }}>forgot password?</button></p>}
+      {authMode !== "forgot" && <p className="switch-auth">{authMode === "signup" ? "already have an account?" : "new around here?"} <button type="button" onClick={() => { setAuthMode(authMode === "signup" ? "signin" : "signup"); setAuthMessage(""); }}>{authMode === "signup" ? "sign in" : "create one"}</button></p>}
+      {authMode === "forgot" && <p className="switch-auth">remembered it? <button type="button" onClick={() => { setAuthMode("signin"); setAuthMessage(""); }}>sign in</button></p>}
       <div className="privacy-note"><span className="privacy-dot"/> YOUR ENTRIES ARE PRIVATE BY DEFAULT</div>
     </form>
   </main>;
